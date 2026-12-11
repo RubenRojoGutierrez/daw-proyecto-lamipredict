@@ -1,0 +1,308 @@
+openapi: 3.0.3
+info:
+  title: LamiPredict API
+  version: 1.0.0
+  description: API RESTful para telemetría industrial, trazabilidad unitaria y control de calidad en línea de vidrio laminado. Errores estandarizados bajo RFC 9457.
+servers:
+  - url: http://localhost:3000
+    description: Entorno local de desarrollo
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    ProblemDetails:
+      type: object
+      properties:
+        type:
+          type: string
+          example: https://httpstatuses.com/422
+        title:
+          type: string
+          example: Unprocessable Entity
+        status:
+          type: integer
+          example: 422
+        detail:
+          type: string
+          example: Error de validación en los datos enviados
+        instance:
+          type: string
+          example: /api/piezas
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: admin@cifpaviles.es
+        password:
+          type: string
+          example: Admin1234!
+
+    PiezaInput:
+      type: object
+      required: [id_pieza, programa_fabricacion, numero_carro, lote_vidrio_base, lote_pvb]
+      properties:
+        id_pieza:
+          type: string
+          example: PZ-88402
+        programa_fabricacion:
+          type: integer
+          example: 104
+        numero_carro:
+          type: integer
+          example: 12
+        lote_vidrio_base:
+          type: string
+          example: LVB-2026-09A
+        lote_pvb:
+          type: string
+          example: LPVB-038-CLEAR
+
+    RegistroCalidadInput:
+      type: object
+      required: [id_pieza, id_defecto, gravedad]
+      properties:
+        id_pieza:
+          type: string
+          example: PZ-88402
+        id_defecto:
+          type: integer
+          example: 1
+        gravedad:
+          type: string
+          enum: [Leve, Grave, Rechazo]
+          example: Leve
+        observaciones:
+          type: string
+          example: Microburbuja detectada en esquina superior derecha
+
+    TelemetriaInput:
+      type: object
+      required:
+        - id_maquina
+        - receta_fabricacion
+        - temp_vidrio_base
+        - velocidad_lavadora
+        - temp_agua_lavadora
+        - temp_entrada_sala_blanca
+        - temp_ensamblado
+        - humedad_ensamblado
+        - presion_calandra_1
+        - presion_calandra_2
+        - cantidad_polvo_intercalario
+        - temp_horno
+        - resistencias_encendidas
+        - temp_salida_horno
+      properties:
+        id_pieza:
+          type: string
+          nullable: true
+          example: PZ-88402
+        id_maquina:
+          type: integer
+          example: 1
+        receta_fabricacion:
+          type: string
+          example: REC-44.2-ACUSTICO
+        temp_vidrio_base:
+          type: number
+          example: 22.5
+        velocidad_lavadora:
+          type: number
+          example: 4.8
+        temp_agua_lavadora:
+          type: number
+          example: 65.0
+        temp_entrada_sala_blanca:
+          type: number
+          example: 21.2
+        temp_ensamblado:
+          type: number
+          example: 20.4
+        humedad_ensamblado:
+          type: number
+          example: 28.5
+        presion_calandra_1:
+          type: number
+          example: 8.2
+        presion_calandra_2:
+          type: number
+          example: 9.5
+        cantidad_polvo_intercalario:
+          type: number
+          example: 1.4
+        temp_horno:
+          type: number
+          example: 148.0
+        resistencias_encendidas:
+          type: integer
+          example: 12
+        temp_salida_horno:
+          type: number
+          example: 145.8
+
+security:
+  - BearerAuth: []
+
+paths:
+  /api/auth/login:
+    post:
+      tags: [Autenticación]
+      summary: Iniciar sesión y obtener token JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Autenticación correcta
+        '401':
+          description: Credenciales inválidas
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+
+  /api/auth/register:
+    post:
+      tags: [Autenticación]
+      summary: Registrar nuevo usuario operario
+      security: []
+      responses:
+        '201':
+          description: Usuario registrado
+
+  /api/usuarios:
+    get:
+      tags: [Usuarios (Admin)]
+      summary: Listar usuarios sin exponer password_hash
+      responses:
+        '200':
+          description: Lista de usuarios
+        '403':
+          description: Requiere rol admin
+
+  /api/maquinas:
+    get:
+      tags: [Máquinas]
+      summary: Listar máquinas de la línea
+      responses:
+        '200':
+          description: Catálogo de máquinas
+    post:
+      tags: [Máquinas]
+      summary: Crear máquina (Solo admin)
+      responses:
+        '201':
+          description: Máquina creada
+        '403':
+          description: Requiere rol admin
+
+  /api/defectos:
+    get:
+      tags: [Defectos]
+      summary: Listar catálogo de defectos
+      responses:
+        '200':
+          description: Catálogo de defectos
+    post:
+      tags: [Defectos]
+      summary: Crear defecto en catálogo (Solo admin)
+      responses:
+        '201':
+          description: Defecto creado
+
+  /api/piezas:
+    get:
+      tags: [Piezas]
+      summary: Listar piezas ensambladas
+      responses:
+        '200':
+          description: Listado de piezas
+    post:
+      tags: [Piezas]
+      summary: Registrar nueva pieza ensamblada
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PiezaInput'
+      responses:
+        '201':
+          description: Pieza registrada
+
+  /api/piezas/{id}:
+    put:
+      tags: [Piezas]
+      summary: Actualizar pieza (Protegido por Anti-BOLA)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Pieza actualizada
+        '403':
+          description: No es propietario ni admin
+
+  /api/calidad:
+    get:
+      tags: [Control de Calidad (M:N)]
+      summary: Listar registros de defectos asociados a piezas
+      responses:
+        '200':
+          description: Lista de registros de calidad
+    post:
+      tags: [Control de Calidad (M:N)]
+      summary: Asociar defecto a una pieza
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistroCalidadInput'
+      responses:
+        '201':
+          description: Incidencia de calidad registrada
+
+  /api/telemetria:
+    get:
+      tags: [Telemetría]
+      summary: Obtener histórico de lecturas telemétricas
+      responses:
+        '200':
+          description: Histórico de telemetría
+    post:
+      tags: [Telemetría]
+      summary: Ingestar lectura desde simulador PLC
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TelemetriaInput'
+      responses:
+        '201':
+          description: Lectura almacenada
+
+  /api/telemetria/ultimas:
+    get:
+      tags: [Telemetría]
+      summary: Obtener últimas lecturas suavizadas para dashboard
+      responses:
+        '200':
+          description: Últimas lecturas de línea

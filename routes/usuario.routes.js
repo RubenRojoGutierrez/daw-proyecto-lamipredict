@@ -6,7 +6,7 @@ const roleGuard = require('../middlewares/roleGuard');
 
 // Solo administradores autenticados pueden gestionar usuarios
 router.use(authGuard);
-router.use(roleGuard('admin'));
+router.use(roleGuard(['admin']));
 
 router.get('/', usuarioController.listarUsuarios);
 router.get('/:id', usuarioController.obtenerUsuario);

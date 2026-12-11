@@ -12,8 +12,8 @@ router.get('/', defectoController.listarDefectos);
 router.get('/:id', defectoController.obtenerDefecto);
 
 // Escritura restringida a administradores (403 si es user)
-router.post('/', roleGuard('admin'), defectoController.crearDefecto);
-router.put('/:id', roleGuard('admin'), defectoController.actualizarDefecto);
-router.delete('/:id', roleGuard('admin'), defectoController.eliminarDefecto);
+router.post('/', roleGuard(['admin']), defectoController.crearDefecto);
+router.put('/:id', roleGuard(['admin']), defectoController.actualizarDefecto);
+router.delete('/:id', roleGuard(['admin']), defectoController.eliminarDefecto);
 
 module.exports = router;

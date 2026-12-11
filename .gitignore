@@ -12,3 +12,9 @@ build/
 # Carpetas de editores de código (IDE)
 .vscode/
 .idea/
+
+# Carpetas de IA
+.agents/
+.claude/
+.cursor/
+

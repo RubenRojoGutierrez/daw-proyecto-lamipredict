@@ -13,7 +13,7 @@ router.get('/:id', registroCalidadController.obtenerRegistroCalidad);
 router.post('/', registroCalidadController.crearRegistroCalidad);
 
 // Solo administradores pueden editar o borrar registros históricos (403 si es user)
-router.put('/:id', roleGuard('admin'), registroCalidadController.actualizarRegistroCalidad);
-router.delete('/:id', roleGuard('admin'), registroCalidadController.eliminarRegistroCalidad);
+router.put('/:id', roleGuard(['admin']), registroCalidadController.actualizarRegistroCalidad);
+router.delete('/:id', roleGuard(['admin']), registroCalidadController.eliminarRegistroCalidad);
 
 module.exports = router;
