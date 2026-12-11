@@ -1,7 +1,8 @@
 <script setup>
-import HelloWorld from './components/HelloWorld.vue'
+import ToastContainer from './components/ToastContainer.vue';
 </script>
 
 <template>
-  <HelloWorld />
+  <router-view />
+  <ToastContainer />
 </template>
