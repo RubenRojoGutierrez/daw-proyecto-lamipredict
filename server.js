@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 require('dotenv').config(); // Carga las variables de tu archivo .env
 const path = require('path');
+const { iniciarSimuladorInterno } = require('./plcSimulator');
 
 // 2. INICIALIZACIÓN
 const app = express();
@@ -57,5 +58,6 @@ app.use(errorHandler);
 
 // 5. ENCENDIDO DEL MOTOR
 app.listen(PORT, () => {
-    console.log(`[LamiPredict] Servidor encendido y escuchando en el puerto ${PORT}`);
-});
+    console.log(`Servidor LamiPredict activo en puerto ${PORT}`);
+    iniciarSimuladorInterno();
+  });
