@@ -1,4 +1,36 @@
+<!-- ============================================================
+  ARCHIVO: frontend/src/views/DashboardView.vue
+  FUNCIONALIDAD: Panel de control en tiempo real de LamiPredict.
+    Consulta telemetría cada 2s (sin solapar peticiones y en pausa
+    si la pestaña está oculta), refresca piezas/calidad/máquinas
+    cada ~10s, renderiza KPIs y gráficas Chart.js y corrige orden
+    y severidad (BAJA | MEDIA | CRITICA) de las últimas incidencias.
+
+  ÍNDICE:
+    1. Script setup
+       1.1. Importaciones y registro de módulos Chart.js
+       1.2. Constantes y estado reactivo
+       1.3. Helpers de parseo numérico y listas
+       1.4. Carga de datos y polling seguro (setTimeout + AbortController)
+       1.5. Ciclo de vida y evento visibilitychange
+       1.6. Propiedades computadas (KPIs, series de gráficas e incidencias)
+       1.7. Mapeo de badges de gravedad (BAJA | MEDIA | CRITICA)
+    2. Plantilla
+       2.1. Cabecera del panel y controles en vivo
+       2.2. Estado de carga inicial
+       2.3. Tarjetas KPI
+       2.4. Gráficas temporales Chart.js
+       2.5. Listados de equipos e últimas incidencias de calidad
+    3. Estilos con ámbito local (scoped)
+       3.1. Cabecera, avisos y animaciones
+       3.2. Tarjetas base y cuadrícula KPI
+       3.3. Cuadrículas de gráficas y listados responsivos
+       3.4. Filas de lista, enlaces y estados vacíos
+============================================================ -->
+
+<!-- --- 1. Script setup --- -->
 <script setup>
+// 1.1. Importaciones y registro de módulos Chart.js
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import api from '../api/axios';
 import AppLayout from '../components/AppLayout.vue';
@@ -35,56 +67,174 @@ ChartJS.register(
   Filler
 );
 
+// 1.2. Constantes y estado reactivo
+const POLLING_MS = 2000;
+const CADA_CUANTOS_TICKS_RESTO = 5; // Refresca piezas/calidad/máquinas cada ~10 s
+
 const loading = ref(true);
+const refreshing = ref(false);
 const tiempoReal = ref(true);
+const avisoPolling = ref('');
 const telemetria = ref([]);
 const piezas = ref([]);
 const calidad = ref([]);
 const maquinas = ref([]);
-let intervalId = null;
 
+let timerId = null;
+let activo = true;
+let enCurso = false;
+let tickCount = 0;
+let abortController = null;
+
+// 1.3. Helpers de parseo numérico y listas
 function extraerLista(payload) {
   if (Array.isArray(payload)) return payload;
   return payload?.data || payload?.lecturas || payload?.items || [];
 }
 
-async function cargarDashboard(silencioso = false) {
-  if (!silencioso) loading.value = true;
-  try {
-    const [resTel, resPiezas, resCalidad, resMaquinas] = await Promise.all([
-      api.get('/telemetria'),
-      api.get('/piezas'),
-      api.get('/calidad'),
-      api.get('/maquinas'),
-    ]);
+function aNumeroValido(valor) {
+  if (valor === null || valor === undefined || valor === '') return null;
+  const num = Number(valor);
+  return Number.isFinite(num) ? num : null;
+}
 
-    telemetria.value = extraerLista(resTel.data);
-    piezas.value = extraerLista(resPiezas.data);
-    calidad.value = extraerLista(resCalidad.data);
-    maquinas.value = extraerLista(resMaquinas.data);
-  } finally {
-    if (!silencioso) loading.value = false;
+function formatearValor(valor, sufijo) {
+  const num = aNumeroValido(valor);
+  return num !== null ? `${num.toFixed(1)} ${sufijo}` : '—';
+}
+
+// 1.4. Carga de datos y polling seguro (setTimeout + AbortController)
+function cancelarTimer() {
+  if (timerId) {
+    clearTimeout(timerId);
+    timerId = null;
   }
 }
 
-onMounted(() => {
-  cargarDashboard(false);
-  intervalId = setInterval(() => {
-    if (tiempoReal.value) {
-      cargarDashboard(true);
+function programarSiguienteTick() {
+  cancelarTimer();
+  if (!activo || !tiempoReal.value) return;
+
+  timerId = setTimeout(async () => {
+    if (!activo || !tiempoReal.value) return;
+
+    if (!document.hidden) {
+      tickCount += 1;
+      const soloTelemetria = tickCount % CADA_CUANTOS_TICKS_RESTO !== 0;
+      await cargarDashboard({ silencioso: true, soloTelemetria });
     }
-  }, 2000);
+
+    programarSiguienteTick();
+  }, POLLING_MS);
+}
+
+async function cargarDashboard({ silencioso = false, soloTelemetria = false } = {}) {
+  if (silencioso && enCurso) return;
+
+  // Una carga manual o inicial cancela una consulta silenciosa previa en vuelo
+  if (!silencioso && abortController) {
+    abortController.abort();
+  }
+
+  const controller = new AbortController();
+  abortController = controller;
+  enCurso = true;
+
+  if (!silencioso) {
+    if (!telemetria.value.length && !piezas.value.length) {
+      loading.value = true;
+    } else {
+      refreshing.value = true;
+    }
+  }
+
+  const requestConfig = {
+    signal: controller.signal,
+    silentError: silencioso,
+  };
+
+  try {
+    if (soloTelemetria) {
+      const resTel = await api.get('/telemetria', requestConfig);
+      if (abortController === controller) {
+        telemetria.value = extraerLista(resTel.data);
+        avisoPolling.value = '';
+      }
+    } else {
+      const [resTel, resPiezas, resCalidad, resMaquinas] = await Promise.all([
+        api.get('/telemetria', requestConfig),
+        api.get('/piezas', requestConfig),
+        api.get('/calidad', requestConfig),
+        api.get('/maquinas', requestConfig),
+      ]);
+
+      if (abortController === controller) {
+        telemetria.value = extraerLista(resTel.data);
+        piezas.value = extraerLista(resPiezas.data);
+        calidad.value = extraerLista(resCalidad.data);
+        maquinas.value = extraerLista(resMaquinas.data);
+        avisoPolling.value = '';
+      }
+    }
+  } catch (err) {
+    if (err.code === 'ERR_CANCELED' || err.name === 'CanceledError') return;
+    if (silencioso && abortController === controller) {
+      avisoPolling.value = 'Sin respuesta temporal del servidor. Reintentando...';
+    }
+  } finally {
+    if (abortController === controller) {
+      abortController = null;
+      enCurso = false;
+      if (!silencioso) {
+        loading.value = false;
+        refreshing.value = false;
+      }
+    }
+  }
+}
+
+function toggleTiempoReal() {
+  tiempoReal.value = !tiempoReal.value;
+  if (tiempoReal.value) {
+    tickCount = 0;
+    cargarDashboard({ silencioso: true, soloTelemetria: true }).finally(programarSiguienteTick);
+  } else {
+    cancelarTimer();
+  }
+}
+
+// 1.5. Ciclo de vida y evento visibilitychange
+function handleVisibilityChange() {
+  if (!document.hidden && tiempoReal.value && activo) {
+    programarSiguienteTick();
+  }
+}
+
+onMounted(async () => {
+  activo = true;
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  await cargarDashboard({ silencioso: false, soloTelemetria: false });
+  programarSiguienteTick();
 });
 
 onUnmounted(() => {
-  if (intervalId) clearInterval(intervalId);
+  activo = false;
+  cancelarTimer();
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  if (abortController) {
+    abortController.abort();
+    abortController = null;
+  }
 });
 
-// Últimas 20 lecturas ordenadas cronológicamente para las gráficas
+// 1.6. Propiedades computadas (KPIs, series de gráficas e incidencias)
+// Últimas 20 lecturas ordenadas cronológicamente (con desempate por id_telemetria)
 const ultimasLecturas = computed(() => {
-  const ordenadas = [...telemetria.value].sort(
-    (a, b) => new Date(a.timestamp) - new Date(b.timestamp)
-  );
+  const ordenadas = [...telemetria.value].sort((a, b) => {
+    const diff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
+    if (diff !== 0) return diff;
+    return Number(a.id_telemetria || 0) - Number(b.id_telemetria || 0);
+  });
   return ordenadas.slice(-20);
 });
 
@@ -107,23 +257,25 @@ const chartSalaBlanca = computed(() => ({
   datasets: [
     {
       label: 'Entrada Sala Blanca (°C)',
-      data: ultimasLecturas.value.map((t) => Number(t.temp_entrada_sala_blanca)),
+      data: ultimasLecturas.value.map((t) => aNumeroValido(t.temp_entrada_sala_blanca)),
       borderColor: '#2dd4bf',
       backgroundColor: 'rgba(45, 212, 191, 0.12)',
       borderWidth: 2,
       pointRadius: 3,
       tension: 0.3,
       fill: true,
+      spanGaps: true,
     },
     {
       label: 'Ambiente Ensamblado (°C)',
-      data: ultimasLecturas.value.map((t) => Number(t.temp_ensamblado)),
+      data: ultimasLecturas.value.map((t) => aNumeroValido(t.temp_ensamblado)),
       borderColor: '#38bdf8',
       backgroundColor: 'transparent',
       borderWidth: 1.5,
       borderDash: [4, 4],
       pointRadius: 2,
       tension: 0.3,
+      spanGaps: true,
     },
   ],
 }));
@@ -133,13 +285,14 @@ const chartSalidaHorno = computed(() => ({
   datasets: [
     {
       label: 'Temp. Salida Horno (°C)',
-      data: ultimasLecturas.value.map((t) => Number(t.temp_salida_horno)),
+      data: ultimasLecturas.value.map((t) => aNumeroValido(t.temp_salida_horno)),
       borderColor: '#f97316',
       backgroundColor: 'rgba(249, 115, 22, 0.12)',
       borderWidth: 2,
       pointRadius: 3,
       tension: 0.3,
       fill: true,
+      spanGaps: true,
     },
   ],
 }));
@@ -173,21 +326,34 @@ const chartOptions = {
   },
 };
 
-const ultimosDefectos = computed(() => [...calidad.value].slice(-5).reverse());
+// Orden explícito descendente por ID para mostrar siempre las 5 incidencias más recientes
+const ultimosDefectos = computed(() =>
+  [...calidad.value]
+    .sort((a, b) => Number(b.id_registro || 0) - Number(a.id_registro || 0))
+    .slice(0, 5)
+);
 
+// 1.7. Mapeo de badges de gravedad (BAJA | MEDIA | CRITICA)
 function badgeGravedad(gravedad) {
-  const g = (gravedad || '').toLowerCase();
-  if (g === 'rechazo') return 'badge-rechazo';
-  if (g === 'grave') return 'badge-grave';
-  return 'badge-leve';
+  const g = String(gravedad || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (g === 'critica' || g === 'rechazo') return 'badge-critica';
+  if (g === 'media' || g === 'grave') return 'badge-media';
+  return 'badge-baja';
 }
 </script>
 
+<!-- --- 2. Plantilla --- -->
 <template>
   <AppLayout>
+    <!-- 2.1. Cabecera del panel y controles en vivo -->
     <div class="dash-header">
       <div>
-        <h2>Panel de Control Industrial</h2>
+        <h1>Panel de Control Industrial</h1>
         <p class="muted">
           Receta activa:
           <strong>{{ ultimaLectura?.receta_fabricacion || 'Sin lecturas activas' }}</strong>
@@ -195,90 +361,107 @@ function badgeGravedad(gravedad) {
             · Pieza en curso: <strong class="text-cyan">{{ ultimaLectura.id_pieza }}</strong>
           </template>
         </p>
+        <p v-if="avisoPolling" class="polling-warn" role="status">
+          {{ avisoPolling }}
+        </p>
       </div>
 
       <div class="header-actions">
         <button
+          type="button"
           class="btn"
           :class="{ 'btn-live-active': tiempoReal }"
-          @click="tiempoReal = !tiempoReal"
+          :aria-pressed="tiempoReal"
+          @click="toggleTiempoReal"
         >
-          <Radio :size="15" :class="{ pulse: tiempoReal }" />
+          <Radio :size="15" :class="{ pulse: tiempoReal }" aria-hidden="true" />
           <span>{{ tiempoReal ? 'En vivo (2s)' : 'Pausado' }}</span>
         </button>
 
-        <button class="btn" @click="cargarDashboard(false)" :disabled="loading">
-          <RefreshCw :size="15" :class="{ spin: loading }" />
+        <button
+          type="button"
+          class="btn"
+          :disabled="loading || refreshing"
+          @click="cargarDashboard({ silencioso: false, soloTelemetria: false })"
+        >
+          <RefreshCw :size="15" :class="{ spin: loading || refreshing }" aria-hidden="true" />
           <span>Actualizar</span>
         </button>
       </div>
     </div>
 
-    <div v-if="loading && !telemetria.length" class="loading-box">
-      <span class="spinner"></span>
+    <!-- 2.2. Estado de carga inicial -->
+    <div v-if="loading && !telemetria.length" class="loading-box" role="status">
+      <span class="spinner" aria-hidden="true"></span>
       <span>Cargando telemetría y trazabilidad de línea...</span>
     </div>
 
     <template v-else>
-      <section class="kpi-grid">
+      <!-- 2.3. Tarjetas KPI -->
+      <section class="kpi-grid" aria-label="Indicadores principales">
         <article class="card kpi-card">
           <div class="kpi-top">
             <span class="kpi-label">Piezas ensambladas</span>
-            <Layers :size="18" class="icon-cyan" />
+            <Layers :size="18" class="icon-cyan" aria-hidden="true" />
           </div>
           <div class="kpi-value">{{ piezas.length }}</div>
-          <span class="kpi-foot">Volúmenes trazados en base de datos</span>
+          <span class="kpi-foot">Visibles según tu rol en base de datos</span>
         </article>
 
         <article class="card kpi-card">
           <div class="kpi-top">
             <span class="kpi-label">Salida Horno</span>
-            <Flame :size="18" class="icon-orange" />
+            <Flame :size="18" class="icon-orange" aria-hidden="true" />
           </div>
           <div class="kpi-value">
-            {{ ultimaLectura ? `${Number(ultimaLectura.temp_salida_horno).toFixed(1)} °C` : '—' }}
+            {{ ultimaLectura ? formatearValor(ultimaLectura.temp_salida_horno, '°C') : '—' }}
           </div>
-          <span class="kpi-foot">Consigna horno: {{ ultimaLectura?.temp_horno ?? '—' }} °C</span>
+          <span class="kpi-foot">
+            Consigna horno: {{ ultimaLectura ? formatearValor(ultimaLectura.temp_horno, '°C') : '—' }}
+          </span>
         </article>
 
         <article class="card kpi-card">
           <div class="kpi-top">
             <span class="kpi-label">Sala Blanca (HR)</span>
-            <Droplets :size="18" class="icon-cyan" />
+            <Droplets :size="18" class="icon-cyan" aria-hidden="true" />
           </div>
           <div class="kpi-value">
-            {{ ultimaLectura ? `${Number(ultimaLectura.humedad_ensamblado).toFixed(1)} %` : '—' }}
+            {{ ultimaLectura ? formatearValor(ultimaLectura.humedad_ensamblado, '%') : '—' }}
           </div>
           <span class="kpi-foot">
-            Entrada vidrio: {{ ultimaLectura?.temp_entrada_sala_blanca ?? '—' }} °C
+            Entrada vidrio: {{ ultimaLectura ? formatearValor(ultimaLectura.temp_entrada_sala_blanca, '°C') : '—' }}
           </span>
         </article>
 
         <article class="card kpi-card">
           <div class="kpi-top">
             <span class="kpi-label">Partes de Calidad</span>
-            <ShieldAlert :size="18" class="icon-warn" />
+            <ShieldAlert :size="18" class="icon-warn" aria-hidden="true" />
           </div>
           <div class="kpi-value">{{ calidad.length }}</div>
           <span class="kpi-foot">Incidencias registradas en inspección</span>
         </article>
       </section>
 
-      <section class="charts-grid">
+      <!-- 2.4. Gráficas temporales Chart.js -->
+      <section class="charts-grid" aria-label="Gráficas de telemetría">
         <article class="card chart-card">
           <div class="card-head">
-            <h3>Temperaturas Sala Blanca (°C)</h3>
+            <h2>Temperaturas Sala Blanca (°C)</h2>
             <span class="tag-cyan">Ensamblado PVB</span>
           </div>
           <div class="chart-wrap">
             <Line v-if="ultimasLecturas.length" :data="chartSalaBlanca" :options="chartOptions" />
-            <p v-else class="empty-msg">No hay lecturas de telemetría todavía. Lanza simulador_plc.js.</p>
+            <p v-else class="empty-msg">
+              No hay lecturas de telemetría todavía. Activa el simulador automático o lanza simulador_plc.js.
+            </p>
           </div>
         </article>
 
         <article class="card chart-card">
           <div class="card-head">
-            <h3>Temperatura Salida Horno (°C)</h3>
+            <h2>Temperatura Salida Horno (°C)</h2>
             <span class="tag-orange">Post-calandra</span>
           </div>
           <div class="chart-wrap">
@@ -288,20 +471,21 @@ function badgeGravedad(gravedad) {
         </article>
       </section>
 
+      <!-- 2.5. Listados de equipos e últimas incidencias de calidad -->
       <section class="bottom-grid">
         <article class="card">
           <div class="card-head">
-            <h3>Equipos de Línea ({{ maquinas.length }})</h3>
-            <Cpu :size="17" class="muted" />
+            <h2>Equipos de Línea ({{ maquinas.length }})</h2>
+            <Cpu :size="17" class="muted" aria-hidden="true" />
           </div>
 
           <ul v-if="maquinas.length" class="list">
             <li v-for="m in maquinas" :key="m.id_maquina" class="list-row">
-              <div>
+              <div class="row-text">
                 <strong>{{ m.nombre }}</strong>
                 <span class="row-sub">Sección: {{ m.seccion }}</span>
               </div>
-              <span class="badge badge-leve">Operativa</span>
+              <span class="badge badge-baja">Operativa</span>
             </li>
           </ul>
           <p v-else class="empty-msg">No hay máquinas registradas.</p>
@@ -309,20 +493,20 @@ function badgeGravedad(gravedad) {
 
         <article class="card">
           <div class="card-head">
-            <h3>Últimas Incidencias de Calidad</h3>
+            <h2>Últimas Incidencias de Calidad</h2>
             <router-link to="/calidad" class="link-more">Ver todas</router-link>
           </div>
 
           <ul v-if="ultimosDefectos.length" class="list">
             <li v-for="reg in ultimosDefectos" :key="reg.id_registro" class="list-row">
-              <div>
+              <div class="row-text">
                 <strong>Pieza {{ reg.id_pieza }}</strong>
                 <span class="row-sub">
                   {{ reg.defecto?.nombre || `Defecto #${reg.id_defecto}` }}
                   <template v-if="reg.observaciones"> · {{ reg.observaciones }}</template>
                 </span>
               </div>
-              <span class="badge" :class="badgeGravedad(reg.gravedad)">
+              <span class="badge badge-nowrap" :class="badgeGravedad(reg.gravedad)">
                 {{ reg.gravedad }}
               </span>
             </li>
@@ -334,7 +518,9 @@ function badgeGravedad(gravedad) {
   </AppLayout>
 </template>
 
+<!-- --- 3. Estilos con ámbito local (scoped) --- -->
 <style scoped>
+/* 3.1. Cabecera, avisos y animaciones */
 .dash-header {
   display: flex;
   justify-content: space-between;
@@ -344,7 +530,7 @@ function badgeGravedad(gravedad) {
   flex-wrap: wrap;
 }
 
-.dash-header h2 {
+.dash-header h1 {
   font-size: 1.3rem;
   font-weight: 700;
 }
@@ -353,11 +539,18 @@ function badgeGravedad(gravedad) {
   display: flex;
   gap: 0.6rem;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .btn-live-active {
   border-color: rgba(45, 212, 191, 0.45);
   color: var(--cyan);
+}
+
+.polling-warn {
+  margin-top: 0.25rem;
+  font-size: 0.78rem;
+  color: #fde047;
 }
 
 .text-cyan {
@@ -391,16 +584,18 @@ function badgeGravedad(gravedad) {
   color: var(--text-muted);
 }
 
+/* 3.2. Tarjetas base y cuadrícula KPI */
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1.2rem;
+  min-width: 0;
 }
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
   gap: 1rem;
   margin-bottom: 1.25rem;
 }
@@ -434,9 +629,10 @@ function badgeGravedad(gravedad) {
 .icon-orange { color: var(--orange); }
 .icon-warn { color: var(--warning); }
 
+/* 3.3. Cuadrículas de gráficas y listados responsivos */
 .charts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 1rem;
   margin-bottom: 1.25rem;
 }
@@ -445,10 +641,11 @@ function badgeGravedad(gravedad) {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.75rem;
   margin-bottom: 1rem;
 }
 
-.card-head h3 {
+.card-head h2 {
   font-size: 0.95rem;
   font-weight: 600;
 }
@@ -459,6 +656,7 @@ function badgeGravedad(gravedad) {
   background: rgba(45, 212, 191, 0.12);
   padding: 0.2rem 0.55rem;
   border-radius: 6px;
+  white-space: nowrap;
 }
 
 .tag-orange {
@@ -467,6 +665,7 @@ function badgeGravedad(gravedad) {
   background: rgba(249, 115, 22, 0.12);
   padding: 0.2rem 0.55rem;
   border-radius: 6px;
+  white-space: nowrap;
 }
 
 .chart-wrap {
@@ -476,10 +675,11 @@ function badgeGravedad(gravedad) {
 
 .bottom-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 1rem;
 }
 
+/* 3.4. Filas de lista, enlaces y estados vacíos */
 .list {
   list-style: none;
   display: flex;
@@ -498,6 +698,11 @@ function badgeGravedad(gravedad) {
   border-radius: 8px;
 }
 
+.row-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .list-row strong {
   display: block;
   font-size: 0.86rem;
@@ -508,9 +713,15 @@ function badgeGravedad(gravedad) {
   color: var(--text-muted);
 }
 
+.badge-nowrap {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .link-more {
   font-size: 0.8rem;
   color: var(--cyan);
+  white-space: nowrap;
 }
 
 .link-more:hover {

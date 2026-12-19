@@ -1,4 +1,23 @@
+/* ============================================================
+   ARCHIVO: frontend/src/style.css
+   FUNCIONALIDAD: Sistema de diseño global oscuro para LamiPredict.
+     Define variables CSS, reset universal (corrige el selector "-"
+     por "*"), accesibilidad de foco y estilos base para botones,
+     formularios, badges de severidad/rol y spinner de carga.
+
+   ÍNDICE:
+     1. Variables de tema y esquema oscuro (:root)
+     2. Reset universal y tipografía base
+     3. Accesibilidad de foco (:focus-visible)
+     4. Botones (.btn, .btn-primary, .btn-danger)
+     5. Formularios (.form-group, .form-label, .form-input)
+     6. Badges de severidad y rol
+     7. Spinner de carga y animación
+   ============================================================ */
+
+/* --- 1. Variables de tema y esquema oscuro (:root) --- */
 :root {
+  color-scheme: dark;
   --bg-app: #0f1115;
   --bg-sidebar: #13161b;
   --bg-card: #181c23;
@@ -14,7 +33,10 @@
   --radius: 10px;
 }
 
-* {
+/* --- 2. Reset universal y tipografía base --- */
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -25,6 +47,7 @@ body {
   background-color: var(--bg-app);
   color: var(--text-main);
   line-height: 1.5;
+  min-height: 100vh;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -33,17 +56,21 @@ a {
   text-decoration: none;
 }
 
-button, input, select, textarea {
+button,
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
 
+/* --- 3. Accesibilidad de foco (:focus-visible) --- */
 :focus-visible {
   outline: 2px solid var(--cyan);
   outline-offset: 2px;
 }
 
-/* Botones */
+/* --- 4. Botones (.btn, .btn-primary, .btn-danger) --- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -90,7 +117,7 @@ button, input, select, textarea {
   background: rgba(239, 68, 68, 0.22);
 }
 
-/* Formularios */
+/* --- 5. Formularios (.form-group, .form-label, .form-input) --- */
 .form-group {
   display: flex;
   flex-direction: column;
@@ -110,15 +137,16 @@ button, input, select, textarea {
   padding: 0.65rem 0.85rem;
   font-size: 0.9rem;
   color: var(--text-main);
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .form-input:focus {
   border-color: var(--cyan);
   outline: none;
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.18);
 }
 
-/* Badges de severidad y rol */
+/* --- 6. Badges de severidad y rol --- */
 .badge {
   display: inline-flex;
   align-items: center;
@@ -129,16 +157,40 @@ button, input, select, textarea {
   letter-spacing: 0.02em;
 }
 
-.badge-leve { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
-.badge-grave { background: rgba(234, 179, 8, 0.15); color: #fde047; }
-.badge-rechazo { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
-.badge-admin { background: rgba(45, 212, 191, 0.15); color: var(--cyan); }
-.badge-user { background: rgba(156, 163, 175, 0.15); color: #d1d5db; }
+/* Se mantienen las clases existentes y se añaden alias alineados con BAJA | MEDIA | CRITICA */
+.badge-leve,
+.badge-baja {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+}
 
-/* Spinner de carga */
+.badge-grave,
+.badge-media {
+  background: rgba(234, 179, 8, 0.15);
+  color: #fde047;
+}
+
+.badge-rechazo,
+.badge-critica {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fca5a5;
+}
+
+.badge-admin {
+  background: rgba(45, 212, 191, 0.15);
+  color: var(--cyan);
+}
+
+.badge-user {
+  background: rgba(156, 163, 175, 0.15);
+  color: #d1d5db;
+}
+
+/* --- 7. Spinner de carga y animación --- */
 .spinner {
   width: 18px;
   height: 18px;
+  flex-shrink: 0;
   border: 2px solid rgba(255, 255, 255, 0.15);
   border-top-color: currentColor;
   border-radius: 50%;
@@ -146,5 +198,7 @@ button, input, select, textarea {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
