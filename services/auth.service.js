@@ -1,3 +1,26 @@
+// ============================================================
+// ARCHIVO: services/auth.service.js
+// FUNCIONALIDAD: Lógica de negocio de autenticación con Prisma,
+//   bcryptjs y jsonwebtoken. Gestiona el registro público (rol
+//   fijo "user", sin exponer password_hash) y el inicio de sesión
+//   emitiendo un token JWT firmado con HS256 (expiración 2h).
+//
+// ÍNDICE:
+//   1. Importaciones, cliente Prisma y constantes de seguridad
+//      1.1. Dependencias y cliente ORM
+//      1.2. Configuración de bcrypt, JWT y hash dummy anti-enumeración
+//   2. Funciones de ayuda internas
+//      2.1. normalizarEmail — Limpieza y paso a minúsculas
+//      2.2. verificarSecretoJWT — Validación de JWT_SECRET en entorno
+//   3. Operaciones de servicio
+//      3.1. registrarUsuario — Hash bcrypt y alta con rol estándar "user"
+//      3.2. loginUsuario — Verificación de credenciales y firma de JWT
+//   4. Exportación del módulo
+// ============================================================
+
+// --- 1. Importaciones, cliente Prisma y constantes de seguridad ---
+
+// 1.1. Dependencias y cliente ORM
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -5,19 +28,48 @@ const { AppError } = require('../middlewares/errorHandler');
 
 const prisma = new PrismaClient();
 
-async function registrarUsuario({ nombre, email, password }) {
-  // 1. Hasheamos la contraseña con bcrypt (factor de coste 10)
-  const password_hash = await bcrypt.hash(password, 10);
+// 1.2. Configuración de bcrypt, JWT y hash dummy anti-enumeración
+const BCRYPT_SALT_ROUNDS = 10;
+const JWT_EXPIRES_IN = '2h';
+const JWT_ALGORITHM = 'HS256';
+const DUMMY_PASSWORD_HASH =
+  '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
-  // 2. Creamos el usuario (si el email ya existe, Prisma lanza P2002 -> errorHandler devuelve 409)
-  const usuario = await prisma.usuario.create({
+// --- 2. Funciones de ayuda internas ---
+
+// 2.1. normalizarEmail — Limpieza y paso a minúsculas
+function normalizarEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+// 2.2. verificarSecretoJWT — Validación de JWT_SECRET en entorno
+function verificarSecretoJWT() {
+  if (!process.env.JWT_SECRET) {
+    throw new AppError(
+      500,
+      'Error de Configuración de Seguridad',
+      'La clave JWT_SECRET no está configurada en el servidor.',
+      'https://api.lamipredict.es/errors/server-misconfiguration'
+    );
+  }
+}
+
+// --- 3. Operaciones de servicio ---
+
+// 3.1. registrarUsuario — Hash bcrypt y alta con rol estándar "user"
+async function registrarUsuario({ nombre, email, password }) {
+  const emailNormalizado = normalizarEmail(email);
+  const password_hash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
+
+  // Si el email ya existe, Prisma lanza P2002 (errorHandler lo traduce a 409)
+  // El bloque select impide que password_hash salga en la respuesta HTTP
+  return prisma.usuario.create({
     data: {
-      nombre,
-      email,
+      nombre: String(nombre || '').trim(),
+      email: emailNormalizado,
       password_hash,
-      rol: 'user', // Por seguridad, el registro público siempre crea rol estándar
+      rol: 'user',
     },
-    // select garantiza que password_hash JAMÁS salga de la base de datos hacia la respuesta
     select: {
       id_usuario: true,
       nombre: true,
@@ -25,20 +77,20 @@ async function registrarUsuario({ nombre, email, password }) {
       rol: true,
     },
   });
-
-  return usuario;
 }
 
+// 3.2. loginUsuario — Verificación de credenciales y firma de JWT
 async function loginUsuario({ email, password }) {
-  // 1. Buscamos al usuario por email
+  verificarSecretoJWT();
+
+  const emailNormalizado = normalizarEmail(email);
   const usuario = await prisma.usuario.findUnique({
-    where: { email },
+    where: { email: emailNormalizado },
   });
 
-  // 2. Comprobamos si existe y si la contraseña coincide con el hash
-  const passwordValida = usuario
-    ? await bcrypt.compare(password, usuario.password_hash)
-    : false;
+  // Se ejecuta bcrypt.compare incluso si no existe el usuario para reducir diferencias de tiempo
+  const hashAComparar = usuario ? usuario.password_hash : DUMMY_PASSWORD_HASH;
+  const passwordValida = await bcrypt.compare(password, hashAComparar);
 
   if (!usuario || !passwordValida) {
     throw new AppError(
@@ -49,7 +101,6 @@ async function loginUsuario({ email, password }) {
     );
   }
 
-  // 3. Firmamos el JWT con expiración máxima de 2 horas
   const token = jwt.sign(
     {
       id_usuario: usuario.id_usuario,
@@ -57,7 +108,10 @@ async function loginUsuario({ email, password }) {
       rol: usuario.rol,
     },
     process.env.JWT_SECRET,
-    { expiresIn: '2h' }
+    {
+      expiresIn: JWT_EXPIRES_IN,
+      algorithm: JWT_ALGORITHM,
+    }
   );
 
   return {
@@ -71,4 +125,5 @@ async function loginUsuario({ email, password }) {
   };
 }
 
+// --- 4. Exportación del módulo ---
 module.exports = { registrarUsuario, loginUsuario };

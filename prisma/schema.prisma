@@ -1,30 +1,59 @@
+// ============================================================
+// 1. CONFIGURACIÓN DE PRISMA Y FUENTE DE DATOS
+// ============================================================
+
+// 1.1. Generador del cliente Prisma para Node.js
 generator client {
   provider = "prisma-client-js"
 }
 
+// 1.2. Conexión a PostgreSQL (Neon Cloud en producción vía variable de entorno)
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
-model Usuario {
-  id_usuario    Int      @id @default(autoincrement())
-  nombre        String
-  email         String   @unique
-  password_hash String
-  rol           String   @default("user") // "admin" | "user"
+// ============================================================
+// 2. SEGURIDAD Y ACCESO (USUARIOS Y ROLES)
+// ============================================================
 
+// 2.1. Cuenta de usuario con control de acceso basado en roles (RBAC)
+model Usuario {
+  id_usuario    Int     @id @default(autoincrement())
+  nombre        String
+  email         String  @unique
+  password_hash String
+  rol           String  @default("user") // Valores esperados: "admin" | "user"
+
+  // 2.1.1. Relación 1:N — Un usuario tiene asociadas varias piezas
   piezas        Pieza[]
 }
 
+// ============================================================
+// 3. ENTIDADES MAESTRAS DE PLANTA Y PRODUCCIÓN
+// ============================================================
+
+// 3.1. Estaciones o máquinas de la línea de vidrio laminado
 model Maquina {
   id_maquina  Int          @id @default(autoincrement())
   nombre      String       @unique
   seccion     String
 
+  // 3.1.1. Relación 1:N — Una máquina emite múltiples lecturas de telemetría
   telemetrias Telemetria[]
 }
 
+// 3.2. Catálogo maestro de tipos de defecto de calidad
+model Defecto {
+  id_defecto        Int               @id @default(autoincrement())
+  nombre            String            @unique
+  descripcion       String
+
+  // 3.2.1. Relación 1:N hacia la tabla intermedia M:N RegistroCalidad
+  registros_calidad RegistroCalidad[]
+}
+
+// 3.3. Pieza fabricada (entidad central de trazabilidad de lote)
 model Pieza {
   id_pieza             String   @id
   id_usuario           Int
@@ -34,19 +63,21 @@ model Pieza {
   lote_pvb             String
   timestamp            DateTime @default(now())
 
+  // 3.3.1. Relación N:1 obligatoria — Operario o usuario responsable
   usuario              Usuario           @relation(fields: [id_usuario], references: [id_usuario], onDelete: Restrict)
+
+  // 3.3.2. Relación 1:N — Serie temporal de sensores asociados a la pieza
   telemetrias          Telemetria[]
+
+  // 3.3.3. Relación 1:N hacia la tabla intermedia M:N RegistroCalidad
   registros_calidad    RegistroCalidad[]
 }
 
-model Defecto {
-  id_defecto        Int               @id @default(autoincrement())
-  nombre            String            @unique
-  descripcion       String
+// ============================================================
+// 4. TELEMETRÍA INDUSTRIAL Y TRANSACCIÓN M:N DE CALIDAD
+// ============================================================
 
-  registros_calidad RegistroCalidad[]
-}
-
+// 4.1. Serie temporal de sensores de proceso enviados por el PLC / gemelo digital
 model Telemetria {
   id_telemetria               Int      @id @default(autoincrement())
   id_pieza                    String?
@@ -66,17 +97,24 @@ model Telemetria {
   temp_salida_horno           Float
   cantidad_polvo_intercalario Float
 
+  // 4.1.1. Relación N:1 opcional — Al borrar la pieza se conserva el histórico (SetNull)
   pieza                       Pieza?   @relation(fields: [id_pieza], references: [id_pieza], onDelete: SetNull)
+
+  // 4.1.2. Relación N:1 obligatoria — Máquina emisora de la lectura
   maquina                     Maquina  @relation(fields: [id_maquina], references: [id_maquina], onDelete: Restrict)
 }
 
+// 4.2. Tabla intermedia M:N (Pieza <-> Defecto) con atributos propios de inspección
 model RegistroCalidad {
   id_registro   Int      @id @default(autoincrement())
   id_pieza      String
   id_defecto    Int
-  gravedad      String   // "BAJA" | "MEDIA" | "CRITICA"
+  gravedad      String   // Valores esperados: "BAJA" | "MEDIA" | "CRITICA"
   observaciones String?
 
+  // 4.2.1. Relación N:1 — Al borrar la pieza se eliminan en cascada sus registros
   pieza         Pieza    @relation(fields: [id_pieza], references: [id_pieza], onDelete: Cascade)
+
+  // 4.2.2. Relación N:1 — Impide borrar un defecto si tiene registros históricos
   defecto       Defecto  @relation(fields: [id_defecto], references: [id_defecto], onDelete: Restrict)
 }
